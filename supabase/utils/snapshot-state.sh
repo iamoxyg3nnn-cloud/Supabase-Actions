@@ -180,8 +180,24 @@ if RUNNING_SERVICES="$(docker compose ps --services --filter "status=running" 2>
     [ "$count" -gt 0 ]
   }
   if [ "$(redis_cli ping)" != "PONG" ]; then
-    echo "  ERROR: Redis authentication or health check failed; keeping the previous complete archive" >&2
-    exit 1
+    # The old path hid the real error behind 2>/dev/null, so a failing Redis
+    # stayed undiagnosed for days (every tick just said "authentication or
+    # health check failed"). Capture what actually happened, then give the
+    # container one restart-and-retry before giving up: Redis here is a cache,
+    # so a restart is safe and recovers a wedged/half-loaded instance.
+    echo "  WARN: redis ping failed; capturing diagnostics" >&2
+    docker compose ps redis 2>&1 | sed 's/^/    /' >&2 || true
+    echo "    raw ping: $(docker compose exec -T redis redis-cli --no-auth-warning -a "${REDIS_PASSWORD:-}" ping 2>&1 | tr '\n' ' ' | head -c 300)" >&2
+    docker compose logs redis --tail 25 2>&1 | sed 's/^/    /' >&2 || true
+    docker compose restart redis >/dev/null 2>&1 || true
+    sleep 8
+    if [ "$(redis_cli ping)" = "PONG" ]; then
+      echo "  redis recovered after restart; continuing with the snapshot" >&2
+    else
+      echo "    post-restart ping: $(docker compose exec -T redis redis-cli --no-auth-warning -a "${REDIS_PASSWORD:-}" ping 2>&1 | tr '\n' ' ' | head -c 300)" >&2
+      echo "  ERROR: Redis authentication or health check failed; keeping the previous complete archive" >&2
+      exit 1
+    fi
   fi
 
   # Poll until ALL named background-persistence flags report 0. Redis only
