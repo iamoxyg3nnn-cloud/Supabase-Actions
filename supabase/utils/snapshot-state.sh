@@ -451,25 +451,19 @@ if [ -s ./supabase-state.tar.gz ]; then
   fi
 fi
 
-# ── 7. Off-site mirror to GitHub Release (rolling live-backup) ─────────
+# ── 7. Off-site mirror to GitHub Release — REMOVED (security audit run-2, CRITICAL) ──
+# The state archive contains the full database (users, password hashes, live
+# session tokens, auth.users, contact PII), postgres role passwords in
+# globals.sql, the pgsodium root key and Redis data. This repo is PUBLIC, so a
+# release asset was anonymously downloadable for 13 days (2026-11-19 →
+# 2026-12-02). The release was deleted and every credential in the archive is
+# being treated as compromised. Off-site copies remain: the private Cloudflare
+# KV namespace (token-gated) and the private Discord backup channel.
 GH_AUTH_TOKEN="${GH_TOKEN:-${GITHUB_TOKEN:-}}"
 if [ -s ./supabase-state.tar.gz ] && [ -n "$GH_AUTH_TOKEN" ]; then
-  echo "  📦 pushing rolling backup to GitHub Release (live-backup)..."
-  GH_PUSH_OK=0
-  for gh_attempt in 1 2 3; do
-    if GH_TOKEN="$GH_AUTH_TOKEN" gh release upload live-backup ./supabase-state.tar.gz --clobber >/dev/null 2>&1; then
-      GH_PUSH_OK=1
-      break
-    else
-      GH_TOKEN="$GH_AUTH_TOKEN" gh release create live-backup ./supabase-state.tar.gz --title "Live Database Backup" --notes "Automated rolling backup for Supabase self-hosted" >/dev/null 2>&1 && { GH_PUSH_OK=1; break; }
-      sleep 2
-    fi
-  done
-  if [ "$GH_PUSH_OK" -eq 1 ]; then
-    echo "  ✅ rolling backup uploaded to GitHub Release"
-  else
-    echo "  ℹ️  GitHub Release upload skipped or pending permissions"
-  fi
+  # Defensive: if a live-backup release somehow reappears, take it down.
+  GH_TOKEN="$GH_AUTH_TOKEN" gh release delete live-backup --yes --cleanup-tag >/dev/null 2>&1 || true
+  echo "  ☁️  GitHub Release backup disabled — archives go to private KV + Discord only"
 fi
 
 # ── 8. Real-time mid-job save to GitHub Actions Cache ──────────────────
