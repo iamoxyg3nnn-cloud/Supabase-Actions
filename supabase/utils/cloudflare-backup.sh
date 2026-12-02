@@ -49,6 +49,10 @@ BACKUP_RETENTION_DAYS="${BACKUP_RETENTION_DAYS:-7}"  # prune backups older than 
 MAX_KEEP_ARCHIVES="${MAX_KEEP_ARCHIVES:-2}"          # max complete generations kept (fits 1 GB quota)
 MIN_KEEP_ARCHIVES=1                                  # absolute safety floor: never delete the only backup
 RESTORE_ATTEMPTS=20                                  # allow time for KV edge propagation during restore
+READBACK_ATTEMPTS=20                                 # KV is eventually consistent: a just-PUT value may 404
+                                                     # at the read colo for up to ~60s (observed on GH runners:
+                                                     # fast 404 on brand-new keys, value visible ~15-60s later)
+READBACK_SLEEP=3                                     # 20 x 3s = 60s patience, matching the documented window
 
 CF_ACCOUNT_ID="${CF_ACCOUNT_ID:-}"
 CF_KV_NAMESPACE_ID="${CF_KV_NAMESPACE_ID:-}"
@@ -108,6 +112,65 @@ cf_refresh_token() {
 }
 
 # put with a single 401 → refresh-retry (access tokens only live ~1h).
+# Read a key back until it is visible and byte-identical to the source file.
+# KV is eventually consistent: right after a 200 PUT the value can read as 404
+# (new key) or as the STALE previous value (overwritten key) at the colo that
+# serves the runner's reads. Poll patiently instead of failing after 10s —
+# that impatience is what kept failing every snapshot push (see 03-PROGRESS).
+# Returns 0 on verified match; 1 otherwise (with a diagnostic line on stderr).
+readback_verify() {  # readback_verify <key> <source-file> <label>
+  local key="$1" src="$2" label="$3" attempt dest code size srcline
+  local src_size
+  src_size="$(stat -c%s "$src" 2>/dev/null || echo 0)"
+  dest="$(mktemp)"
+  for ((attempt = 1; attempt <= READBACK_ATTEMPTS; attempt++)); do
+    code="$(curl -sS --max-time 120 -o "$dest" -w '%{http_code}' \
+      "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/storage/kv/namespaces/$CF_KV_NAMESPACE_ID/values/$(urlenc "$key")" \
+      -H "Authorization: Bearer $CF_API_TOKEN" || true)"
+    if [ "$code" = "200" ] && cmp -s "$src" "$dest"; then
+      rm -f "$dest"
+      return 0
+    fi
+    # 401 mid-read: the OAuth access token expired — refresh once and keep polling
+    if [ "$code" = "401" ] && cf_refresh_token; then
+      continue
+    fi
+    [ "$attempt" -eq "$READBACK_ATTEMPTS" ] || sleep "$READBACK_SLEEP"
+  done
+  size="$(stat -c%s "$dest" 2>/dev/null || echo 0)"
+  echo "  ::warning::Cloudflare backup: $label read-back failed after ${READBACK_ATTEMPTS} attempts (last HTTP ${code:-000}, got ${size}/${src_size} bytes) — previous latest preserved" >&2
+  rm -f "$dest"
+  return 1
+}
+
+# Best-effort delete of one key (used to clean up orphaned chunks from failed
+# pushes — each orphan pins ~11 MB of the 1 GB free KV storage quota).
+del_value() {  # del_value <key>
+  curl -s -o /dev/null --max-time 60 -X DELETE \
+    "https://api.cloudflare.com/client/v4/accounts/$CF_ACCOUNT_ID/storage/kv/namespaces/$CF_KV_NAMESPACE_ID/values/$(urlenc "$1")" \
+    -H "Authorization: Bearer $CF_API_TOKEN" || true
+}
+
+# Delete every key an aborted push left behind (chunks + manifest), so a
+# failed generation never pins storage in KV.
+cleanup_generation() {  # cleanup_generation <generation> <base> <space-separated extra keys>
+  local generation="$1" base="$2" extras="$3" key
+  [ -n "$generation" ] || return 0
+  for key in $extras; do
+    del_value "$key"
+  done
+  # Also sweep any chunk keys of this generation that were uploaded before
+  # the failure (uploaded_keys may be empty if the caller predates tracking).
+  local all
+  all="$(list_keys "archive/$generation/")" || return 0
+  while IFS= read -r key; do
+    [ -n "$key" ] || continue
+    case "$key" in
+      "archive/$generation/$base."*|"archive/$generation/manifest.json") del_value "$key" ;;
+    esac
+  done <<< "$all"
+}
+
 put_with_retry() {
   local status
   put_value "$1" "$2"
@@ -449,9 +512,11 @@ cmd_push() {
     return 1
   fi
   parts=0
+  uploaded_keys=""
   for f in "$tmp"/chunk.*; do
     nn="${f##*.}"
-    put_with_retry "archive/$generation/$base.$nn" "$f"
+    chunk_key="archive/$generation/$base.$nn"
+    put_with_retry "$chunk_key" "$f"
     code=$?
     if [ "$code" -ne 0 ]; then
       if [ "$code" -eq 3 ]; then
@@ -459,20 +524,16 @@ cmd_push() {
       else
         echo "  ::warning::Cloudflare backup: chunk $nn upload failed — previous latest preserved"
       fi
+      cleanup_generation "$generation" "$base" "$uploaded_keys"
       rm -rf "$tmp"
       return 1
     fi
-    attempt=0
-    while [ "$attempt" -lt 5 ]; do
-      attempt=$((attempt + 1))
-      if get_value "archive/$generation/$base.$nn" "$tmp/readback.$nn" \
-         && cmp -s "$f" "$tmp/readback.$nn"; then
-        break
-      fi
-      [ "$attempt" -eq 5 ] || sleep 2
-    done
-    if [ "$attempt" -eq 5 ] && ! cmp -s "$f" "$tmp/readback.$nn"; then
-      echo "  ::warning::Cloudflare backup: chunk $nn failed read-back verification — previous latest preserved"
+    uploaded_keys="$uploaded_keys $chunk_key"
+    if ! readback_verify "$chunk_key" "$f" "chunk $nn"; then
+      # The chunk key may still propagate later, but this push is a loss —
+      # delete the generation's keys so failed pushes don't accumulate
+      # ~11 MB orphans each (66 piled up before this fix).
+      cleanup_generation "$generation" "$base" "$uploaded_keys"
       rm -rf "$tmp"
       return 1
     fi
@@ -483,20 +544,12 @@ cmd_push() {
   printf '%s' "$manifest" > "$tmp/manifest.json"
   if ! put_with_retry "archive/$generation/manifest.json" "$tmp/manifest.json"; then
     echo "  ::warning::Cloudflare archive manifest upload failed — previous latest preserved"
+    cleanup_generation "$generation" "$base" "$uploaded_keys"
     rm -rf "$tmp"
     return 1
   fi
-  attempt=0
-  while [ "$attempt" -lt 5 ]; do
-    attempt=$((attempt + 1))
-    if get_value "archive/$generation/manifest.json" "$tmp/manifest.readback.json" \
-       && cmp -s "$tmp/manifest.json" "$tmp/manifest.readback.json"; then
-      break
-    fi
-    [ "$attempt" -eq 5 ] || sleep 2
-  done
-  if [ "$attempt" -eq 5 ] && ! cmp -s "$tmp/manifest.json" "$tmp/manifest.readback.json"; then
-    echo "  ::warning::Cloudflare archive manifest failed read-back verification — previous latest preserved"
+  if ! readback_verify "archive/$generation/manifest.json" "$tmp/manifest.json" "archive manifest"; then
+    cleanup_generation "$generation" "$base" "$uploaded_keys archive/$generation/manifest.json"
     rm -rf "$tmp"
     return 1
   fi
@@ -506,16 +559,7 @@ cmd_push() {
     rm -rf "$tmp"
     return 1
   fi
-  attempt=0
-  while [ "$attempt" -lt 5 ]; do
-    attempt=$((attempt + 1))
-    if get_value "latest/manifest.json" "$tmp/latest.readback.json" \
-       && cmp -s "$tmp/manifest.json" "$tmp/latest.readback.json"; then
-      break
-    fi
-    [ "$attempt" -eq 5 ] || sleep 2
-  done
-  if [ "$attempt" -eq 5 ] && ! cmp -s "$tmp/manifest.json" "$tmp/latest.readback.json"; then
+  if ! readback_verify "latest/manifest.json" "$tmp/manifest.json" "latest manifest"; then
     echo "  ⚠️  latest manifest was not visible after upload; skipping retention pruning"
     rm -rf "$tmp"
     return 1
