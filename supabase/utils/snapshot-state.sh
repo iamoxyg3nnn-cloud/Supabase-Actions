@@ -320,6 +320,7 @@ pack_archive() {
   local inbucket_stage="" tar_log
   local -a tar_args
   [ -f ./.state-settings.env ] && archive_files+=(.state-settings.env)
+  [ -s ./.purge-2026-12-02-done ] && archive_files+=(.purge-2026-12-02-done)
   [ -s ./postgresql.auto.conf ] && archive_files+=(postgresql.auto.conf)
   [ -s ./pgsodium_root.key ] && archive_files+=(pgsodium_root.key)
   [ -s ./dump.rdb ] && archive_files+=(dump.rdb)

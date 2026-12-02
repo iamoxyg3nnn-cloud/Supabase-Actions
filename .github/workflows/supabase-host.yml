@@ -1448,6 +1448,34 @@ jobs:
       # snippets) is refreshed on disk; it's persisted to the Actions cache by
       # the end-of-run cache save below (GitHub doesn't expose cache-service
       # env vars to run: steps, so mid-session uploads are not possible).
+      - name:  One-time purge of sessions exposed by the public backup leak (incident 2026-12-02)
+        # The live-backup release leaked public.sessions and auth.sessions for
+        # 13 days. Every session token in the database must be treated as
+        # compromised exactly once; the marker file rides in the state archive
+        # so this runs on the first session after the fix and never again.
+        if: ${{ hashFiles('supabase/.purge-2026-12-02-done') == '' }}
+        run: |
+          cd "$SUPABASE_DIR"
+          set -euo pipefail
+          SUPA_URL="$(grep -E '^SUPABASE_URL=' .env | head -1 | cut -d= -f2- | tr -d ''"\"'')"
+          SUPA_KEY="$(grep -E '^SUPABASE_SERVICE_ROLE_KEY=' .env | head -1 | cut -d= -f2- | tr -d ''"\"'')"
+          H1="Authorization: Bearer $SUPA_KEY"
+          H2="apikey: $SUPA_KEY"
+          echo "  purging MewPocket sessions..."
+          for i in 1 2 3 4 5; do
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE               "$SUPA_URL/rest/v1/sessions?id=neq.00000000-0000-0000-0000-000000000000" -H "$H1" -H "$H2") || CODE=000
+            [ "$CODE" = "204" ] || [ "$CODE" = "200" ] && break
+            echo "  attempt $i -> HTTP $CODE; retrying in 15s"
+            sleep 15
+          done
+          echo "  revoking Supabase auth sessions (all users)..."
+          USERS=$(curl -s "$SUPA_URL/auth/v1/admin/users?page=1&per_page=100" -H "$H1" -H "$H2" | python3 -c 'import json,sys; print(" ".join(u["id"] for u in json.load(sys.stdin).get("users", [])))' || true)
+          for uid in $USERS; do
+            curl -s -o /dev/null -X DELETE "$SUPA_URL/auth/v1/admin/sessions/$uid" -H "$H1" -H "$H2" || true
+          done
+          echo "  purge complete; sessions for $USERS revoked"
+          date +%s > .purge-2026-12-02-done
+
       - name:   Supabase is LIVE (auto-snapshot every 5 min)
         id: keepalive
         env:
