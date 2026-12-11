@@ -51,14 +51,11 @@ restore_settings() {
   if [ ! -f "$SETTINGS_FILE" ]; then
     return 0
   fi
-  if [ ! -f "$ENV_FILE" ]; then
-    echo "  ERROR: cannot restore runtime settings because .env is missing" >&2
-    return 1
-  fi
 
   local tmp keys_tmp line key
   tmp="$(mktemp "$BASE_DIR/.env.XXXXXX")"
   keys_tmp="$(mktemp "$BASE_DIR/.state-setting-keys.XXXXXX")"
+  : > "$tmp"
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
       *=*)
@@ -84,11 +81,13 @@ restore_settings() {
         ;;
     esac
   done < "$SETTINGS_FILE"
-  if [ -s "$keys_tmp" ]; then
-    awk -F= 'NR == FNR { keys[$0] = 1; next } !($1 in keys)' \
-      "$keys_tmp" "$ENV_FILE" > "$tmp"
-  else
-    cp "$ENV_FILE" "$tmp"
+  if [ -f "$ENV_FILE" ]; then
+    if [ -s "$keys_tmp" ]; then
+      awk -F= 'NR == FNR { keys[$0] = 1; next } !($1 in keys)' \
+        "$keys_tmp" "$ENV_FILE" > "$tmp"
+    else
+      cp "$ENV_FILE" "$tmp"
+    fi
   fi
   cat "$SETTINGS_FILE" >> "$tmp"
   rm -f "$keys_tmp"
