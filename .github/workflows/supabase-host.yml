@@ -1457,17 +1457,24 @@ jobs:
         run: |
           cd "$SUPABASE_DIR"
           set -euo pipefail
-          SUPA_URL="$(grep -E '^SUPABASE_PUBLIC_URL=' .env | head -1 | cut -d= -f2- | tr -d "\"'")"
+          # Call Kong on the runner's own loopback: this step runs before the
+          # public tunnel is started, and Cloudflare may challenge the runner.
+          SUPA_URL="http://localhost:8000"
           SUPA_KEY="$(grep -E '^SUPABASE_SERVICE_ROLE_KEY=' .env | head -1 | cut -d= -f2- | tr -d "\"'")"
           H1="Authorization: Bearer $SUPA_KEY"
           H2="apikey: $SUPA_KEY"
           echo "  purging MewPocket sessions..."
+          PURGED=0
           for i in 1 2 3 4 5; do
-            CODE=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE               "$SUPA_URL/rest/v1/sessions?id=neq.00000000-0000-0000-0000-000000000000" -H "$H1" -H "$H2") || CODE=000
-            [ "$CODE" = "204" ] || [ "$CODE" = "200" ] && break
+            CODE=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$SUPA_URL/rest/v1/sessions?id=neq.00000000-0000-0000-0000-000000000000" -H "$H1" -H "$H2") || CODE=000
+            if [ "$CODE" = "204" ] || [ "$CODE" = "200" ]; then PURGED=1; break; fi
             echo "  attempt $i -> HTTP $CODE; retrying in 15s"
             sleep 15
           done
+          if [ "$PURGED" -ne 1 ]; then
+            echo "::error::session purge failed after 5 attempts (last HTTP $CODE); marker NOT written"
+            exit 1
+          fi
           echo "  revoking Supabase auth sessions (all users)..."
           USERS=$(curl -s "$SUPA_URL/auth/v1/admin/users?page=1&per_page=100" -H "$H1" -H "$H2" | python3 -c 'import json,sys; print(" ".join(u["id"] for u in json.load(sys.stdin).get("users", [])))' || true)
           for uid in $USERS; do
