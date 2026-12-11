@@ -1469,31 +1469,27 @@ jobs:
         run: |
           cd "$SUPABASE_DIR"
           set -euo pipefail
-          # Call Kong on the runner's own loopback: this step runs before the
-          # public tunnel is started, and Cloudflare may challenge the runner.
-          SUPA_URL="http://localhost:8000"
-          SUPA_KEY="$(grep -E '^SUPABASE_SERVICE_ROLE_KEY=' .env | head -1 | cut -d= -f2- | tr -d "\"'")"
-          H1="Authorization: Bearer $SUPA_KEY"
-          H2="apikey: $SUPA_KEY"
-          echo "  purging MewPocket sessions..."
-          PURGED=0
-          for i in 1 2 3 4 5; do
-            CODE=$(curl -s -o /dev/null -w '%{http_code}' -X DELETE "$SUPA_URL/rest/v1/sessions?id=neq.00000000-0000-0000-0000-000000000000" -H "$H1" -H "$H2") || CODE=000
-            if [ "$CODE" = "204" ] || [ "$CODE" = "200" ]; then PURGED=1; break; fi
-            echo "  attempt $i -> HTTP $CODE; retrying in 15s"
-            sleep 15
-          done
-          if [ "$PURGED" -ne 1 ]; then
-            echo "::error::session purge failed after 5 attempts (last HTTP $CODE); marker NOT written"
-            exit 1
-          fi
-          echo "  revoking Supabase auth sessions (all users)..."
-          USERS=$(curl -s "$SUPA_URL/auth/v1/admin/users?page=1&per_page=100" -H "$H1" -H "$H2" | python3 -c 'import json,sys; print(" ".join(u["id"] for u in json.load(sys.stdin).get("users", [])))' || true)
-          for uid in $USERS; do
-            curl -s -o /dev/null -X DELETE "$SUPA_URL/auth/v1/admin/sessions/$uid" -H "$H1" -H "$H2" || true
-          done
-          echo "  purge complete; sessions for $USERS revoked"
+          # Purge directly in Postgres. PostgREST rejects the REST filter with
+          # HTTP 400 (public.sessions is keyed by token, not id), and this step
+          # runs before the public tunnel is up anyway.
+          echo "  purging leaked sessions directly in Postgres..."
+          docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 -q <<'SQL'
+          DO $$
+          BEGIN
+            IF to_regclass('public.sessions') IS NOT NULL THEN
+              EXECUTE 'DELETE FROM public.sessions';
+            END IF;
+            IF to_regclass('auth.refresh_tokens') IS NOT NULL THEN
+              EXECUTE 'DELETE FROM auth.refresh_tokens';
+            END IF;
+            IF to_regclass('auth.sessions') IS NOT NULL THEN
+              EXECUTE 'DELETE FROM auth.sessions';
+            END IF;
+          END
+          $$;
+          SQL
           date +%s > .purge-2026-12-02-done
+          echo "  purge complete; all leaked sessions revoked"
 
       - name:   Supabase is LIVE (auto-snapshot every 5 min)
         id: keepalive
