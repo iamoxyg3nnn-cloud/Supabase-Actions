@@ -44,22 +44,48 @@ prune() {
   local prefix="$1" keep="$2"
   export KEEP="$keep"
   export PREFIX="$prefix"
-  local ids
   # The REST API's `key` parameter is an EXACT key match, not a prefix — asking
   # for ?key=supabase-db- always returned zero entries, so nothing was ever
   # pruned and state archives piled up toward GitHub's 10 GB cap until GitHub
   # began evicting them. List the entries and match the prefix here instead.
-  ids=$(curl -sS -H "Authorization: Bearer ${GITHUB_TOKEN}" \
-    -H "Accept: application/vnd.github+json" \
-    "$API?per_page=100" 2>/dev/null | \
-    python3 -c '
+  # per_page caps at 100, so walk every page: once a repo passes 100 caches a
+  # single page would blind the prune to everything older. Any failed page
+  # aborts the prune — deleting from a partial list could remove the newest
+  # entries this policy exists to keep.
+  local all="" page=1 page_out resp count batch ids=""
+  while [ "$page" -le 50 ]; do
+    resp=$(curl -sS -H "Authorization: Bearer ${GITHUB_TOKEN}" \
+      -H "Accept: application/vnd.github+json" \
+      "$API?per_page=100&page=$page" 2>/dev/null) || {
+        echo "::warning::prune-caches: could not list caches (page $page) — pruning '${prefix}' SKIPPED"
+        return 0
+      }
+    page_out=$(printf '%s' "$resp" | python3 -c '
 import sys, json, os
-d = json.load(sys.stdin)
-keep = int(os.environ.get("KEEP", "3"))
+try:
+    d = json.load(sys.stdin)
+except Exception:
+    sys.exit(1)
 prefix = os.environ["PREFIX"]
-entries = [c for c in d.get("actions_caches", []) if c["key"].startswith(prefix)]
-entries.sort(key=lambda c: c["created_at"], reverse=True)
-print("\n".join(str(c["id"]) for c in entries[keep:]))' 2>/dev/null || true)
+rows = d.get("actions_caches", [])
+for c in rows:
+    if c["key"].startswith(prefix):
+        print(c["created_at"], c["id"])
+print("__COUNT__", len(rows))' 2>/dev/null) || {
+        echo "::warning::prune-caches: could not parse cache list (page $page) — pruning '${prefix}' SKIPPED"
+        return 0
+      }
+    count=$(printf '%s\n' "$page_out" | sed -n 's/^__COUNT__ //p')
+    batch=$(printf '%s\n' "$page_out" | grep -v '^__COUNT__' || true)
+    [ -n "$batch" ] && all="${all}"$'\n'"${batch}"
+    [ "${count:-0}" -lt 100 ] && break
+    page=$((page + 1))
+  done
+  if [ -n "$all" ]; then
+    # ISO-8601 timestamps sort chronologically as plain strings; newest first
+    # after sort -r, so dropping the first $keep lines keeps the newest $keep.
+    ids=$(printf '%s\n' "$all" | sort -r | tail -n +"$((keep + 1))" | awk '{print $NF}')
+  fi
 
   if [ -n "$ids" ]; then
     local n=0
