@@ -1,0 +1,49 @@
+name: Net probe
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Probe supabase edge from a runner IP
+        env:
+          KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          HOST: supabase.mew-pocket.de5.net
+        run: |
+          set -u
+          echo "host=$HOST"
+          probe() {
+            local label="$1"; shift
+            echo "--- $label"
+            curl -sS -o /tmp/body -D /tmp/hdr -w "status=%{http_code}\n" --max-time 20 "$@" "https://$HOST/rest/v1/" || true
+            grep -i -E '^(cf-mitigated|server|cf-ray|x-kong-request-id):' /tmp/hdr || true
+            head -c 120 /tmp/body | tr -d '\n'; echo
+          }
+          probe "no-headers"
+          probe "apikey-only" -H "apikey: $KEY"
+          probe "bearer-only" -H "Authorization: Bearer $KEY"
+          probe "both" -H "apikey: $KEY" -H "Authorization: Bearer $KEY"
+          probe "powershell-ua" -A "Mozilla/5.0 (Windows NT; Windows NT 10.0; en-US) PowerShell/7.4.0" -H "apikey: $KEY" -H "Authorization: Bearer $KEY"
+          probe "node-ua" -A "node" -H "apikey: $KEY" -H "Authorization: Bearer $KEY"
+
+          echo "--- node undici fetch"
+          node -e '
+            const key = process.env.KEY;
+            const url = `https://${process.env.HOST}/rest/v1/`;
+            (async () => {
+              for (const [label, headers] of [["apikey", {apikey:key}], ["both", {apikey:key, Authorization:`Bearer ${key}`}]]) {
+                try {
+                  const r = await fetch(url, {headers, signal: AbortSignal.timeout(20000)});
+                  console.log(label, r.status, "cf-mitigated=" + (r.headers.get("cf-mitigated") || "none"), "server=" + (r.headers.get("server") || "?"));
+                  console.log((await r.text()).slice(0, 120).replace(/\n/g, " "));
+                } catch (e) { console.log(label, "ERR", e.message); }
+              }
+            })();
+          '
+
+          echo "--- auth health"
+          curl -sS -o /dev/null -D /tmp/hdr2 -w "status=%{http_code}\n" --max-time 20 "https://$HOST/auth/v1/health" || true
+          grep -i -E '^(cf-mitigated|server|x-kong-request-id):' /tmp/hdr2 || true
