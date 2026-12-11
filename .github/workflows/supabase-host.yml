@@ -1457,7 +1457,7 @@ jobs:
         run: |
           cd "$SUPABASE_DIR"
           set -euo pipefail
-          SUPA_URL="$(grep -E '^SUPABASE_URL=' .env | head -1 | cut -d= -f2- | tr -d "\"'")"
+          SUPA_URL="$(grep -E '^SUPABASE_PUBLIC_URL=' .env | head -1 | cut -d= -f2- | tr -d "\"'")"
           SUPA_KEY="$(grep -E '^SUPABASE_SERVICE_ROLE_KEY=' .env | head -1 | cut -d= -f2- | tr -d "\"'")"
           H1="Authorization: Bearer $SUPA_KEY"
           H2="apikey: $SUPA_KEY"
