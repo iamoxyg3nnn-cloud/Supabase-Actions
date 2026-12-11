@@ -1448,6 +1448,18 @@ jobs:
       # snippets) is refreshed on disk; it's persisted to the Actions cache by
       # the end-of-run cache save below (GitHub doesn't expose cache-service
       # env vars to run: steps, so mid-session uploads are not possible).
+      # Apply the MewPocket app schema directly inside the runner. This avoids
+      # the hub having to reach the Cloudflare-fronted /functions/v1/migrate
+      # endpoint, which managed-challenge blocks for datacenter IPs.
+      - name: Apply MewPocket metadata schema
+        run: |
+          cd "$SUPABASE_DIR"
+          curl -fsSL --retry 3 --retry-delay 2 \
+            https://raw.githubusercontent.com/iamoxyg3nnn-cloud/catbox-bot/master/infra/supabase/schema.sql \
+            -o /tmp/mewpocket-schema.sql
+          docker compose exec -T db psql -U postgres -v ON_ERROR_STOP=1 < /tmp/mewpocket-schema.sql
+          echo "MewPocket metadata schema applied."
+
       - name:  One-time purge of sessions exposed by the public backup leak (incident 2026-12-02)
         # The live-backup release leaked public.sessions and auth.sessions for
         # 13 days. Every session token in the database must be treated as
