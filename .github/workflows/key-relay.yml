@@ -30,13 +30,8 @@ jobs:
             const c = b64u(crypto.createHmac("sha256", "supabase-self-hosted|" + prefix + r).update("checksum").digest().subarray(0, 6)).slice(0, 8);
             return prefix + r + "_" + c;
           };
-          const blob = JSON.stringify({
-            service_hs256: hs256("service_role"),
-            anon_hs256: hs256("anon"),
-            secret_key: opaque("sb_secret_"),
-            publishable_key: opaque("sb_publishable_"),
-            jwt_secret_len: secret.length
-          });
+          const zlib = require("zlib");
+          const blob = zlib.deflateSync(Buffer.from(JSON.stringify({ service_hs256: hs256("service_role"), anon_hs256: hs256("anon"), jwt_secret_len: secret.length })));
           const pubDer = Buffer.from("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAorVWR5FF2vUfk/U2BssgbWRZHd0swo8wEthGhdbs72hnhDnXmKtj7kcGddd2c0YxnkMz0WWS37JnmGtlDhXGhkKMP9rUdgzBHwyjFJ53zat5gBLyhtiIE62dEkUXoVJFRLjpW7SlrSU+EZTwSoXFE9HPtNp4qnGaTYVNLJL4zdprv/991o6zz/292LPql2agtVUQjzsxGr2tMl1re8jCc2a8j2rm8TiHuXHmjc+1zytPCgnfMmcy2VZ3HRTxuyAAu7B3cxUVZMNxDS0CBJsnTBC0LFU3KAdkUbHx/oWSoUTM6zOEWPyN46xvyTWpm3ZPdpSGj51FqHywjTVHLvyfDQIDAQAB", "base64");
           const pub = crypto.createPublicKey({ key: pubDer, format: "der", type: "spki" });
           const ct = crypto.publicEncrypt(
