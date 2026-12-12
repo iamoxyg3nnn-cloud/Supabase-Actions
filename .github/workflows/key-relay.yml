@@ -32,8 +32,9 @@ jobs:
           };
           const zlib = require("zlib");
           const blob = zlib.deflateSync(Buffer.from(JSON.stringify({ service_hs256: hs256("service_role"), anon_hs256: hs256("anon"), jwt_secret_len: secret.length })));
-          const pubDer = Buffer.from("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAorVWR5FF2vUfk/U2BssgbWRZHd0swo8wEthGhdbs72hnhDnXmKtj7kcGddd2c0YxnkMz0WWS37JnmGtlDhXGhkKMP9rUdgzBHwyjFJ53zat5gBLyhtiIE62dEkUXoVJFRLjpW7SlrSU+EZTwSoXFE9HPtNp4qnGaTYVNLJL4zdprv/991o6zz/292LPql2agtVUQjzsxGr2tMl1re8jCc2a8j2rm8TiHuXHmjc+1zytPCgnfMmcy2VZ3HRTxuyAAu7B3cxUVZMNxDS0CBJsnTBC0LFU3KAdkUbHx/oWSoUTM6zOEWPyN46xvyTWpm3ZPdpSGj51FqHywjTVHLvyfDQIDAQAB", "base64");
+          const pubDer = Buffer.from("MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAj5ygeF6uiHDQx8foyMxryYcuzY5D88F1CB6KASnGrRtNcaWJqMmedj05N7fPCV/48TE7S43sT3M41Xqc7QnI/ZklbewDcy4OT273LT1HbGHr+n+vtXHeYAFmKKHLqYYCycSg4MQeQrDErzzP1RvkWCjfUW3R1nKW0i6sRJnVdxAeSqYRnUf+mlcnMI5dx2fFxbIHzl58zsGhL2rbViv75WxxeyRj4m4P29pRAAhWK6WrVIxaEcGk+xj+FtZyIYq8dlAa1K7cU9PptOYCZDb697m+GVWibBfLqldxGdC5kq+xDUVIrPW6ioL0iRgTgGLsSpL2MVCEgVj4sJJvtE71J2ntgD1h9Jw0I0Go2WehCPSmB+nVufaWtf4y/UHVQUOWqeJGHsH+MlvJraj32acGDgnsorWrs7W5lJ0LBVw+vNjXgECsZQ195fyMxe6XyAsYdcewbJs/nIqfFdfIhJOufdyFEIQFWnuQqVI6m32pCxXfJWLTDeFFx/ihbCJhgMYW21g2mDuutiWwbR3DvEFUby1AdweyBon6MuXo9bjxs6M3CuZqIbZcLwtyZwIGSgDFT8X1FS2z4m8D22SyoL6y3VzjdEb5rUuXdxuBJ/3KkoUcAFHDNZGCQWIZ4hcUdIaSP9xNUXR4lQTUbeB0MQ7hehdVn9tWFDsmOOojn9CA8iMCAwEAAQ==", "base64");
           const pub = crypto.createPublicKey({ key: pubDer, format: "der", type: "spki" });
+          console.log("BLOBLEN=" + blob.length + " MODBITS=" + pub.asymmetricKeyDetails.modulusLength);
           const ct = crypto.publicEncrypt(
             { key: pub, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" },
             Buffer.from(blob)
