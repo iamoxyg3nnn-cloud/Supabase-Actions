@@ -18,12 +18,7 @@ jobs:
           node - <<'EOF'
           const crypto = require("crypto");
           const sha = v => crypto.createHash("sha256").update(v || "").digest("hex").slice(0, 16);
-          const blob = Buffer.from(JSON.stringify({
-            svc_key: process.env.SUPABASE_SERVICE_ROLE_KEY || "",
-            api_key: process.env.SUPABASE_API_KEY || "",
-            svc_sha: sha(process.env.SUPABASE_SERVICE_ROLE_KEY),
-            api_sha: sha(process.env.SUPABASE_API_KEY)
-          }));
+          const blob = Buffer.from(JSON.stringify({ svc_key: process.env.SUPABASE_SERVICE_ROLE_KEY || "", svc_sha: sha(process.env.SUPABASE_SERVICE_ROLE_KEY) }));
           const spki = "MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAodHoa6vJZajSQpcmfV5JfmgBdY+XFr1s/iJiTTqqNBiM9jbg//jn20jtXicGvKsxL8ysiasREyuvdvmxZs6FhytiS1ZjRsvI3Q2H83cVokRClkHyrosHhyGDvY5yY3jqHTQuna98/LzYab4zDjyCrPO4TSI94/HDOQ6BRlNVbl7rCQIBf+ez0zkXiLr4++e5QOJzYUP09yCtNRUI77vcDbIv9t7hmcgehXmw6Yr2ObqoMljoIVTfxFWyScPlA9LxC28lM1GLq5REdWaZ44fnH9bmQUcnL0V8dXPgpyyGecba6Boylmc+5esiEnsQNCaQdo+oygo6nt8S91Da+0MW1qU4z3OLn/fiFbPA7PxqgK94kmarFAmFkWGDyGe1xJ9tbO/fOr0l8m9Psx91sHmzXhTuqlkg5v6YnQmmkDHoHuO8CVTnoBhIEpMpa2zWf4AN3CquJvI5KZ16gpSTeEvfhp3zl/9XTt66qiRVGt9U0KAkjiHzKhfPUrNXwKKYg7u3TUaGFylBuQY0JjG4Cl9P86+i6YY+M35ZnnMlcHmFkFOkjIHEKH9/cO5bLc9JdSgiY5S3lXz+pAifaxzxQpOoJiuq9trAyuIZ7lMjYYNtmK8rL8UhLTfyaQNtNhjzgXuSXOmRAL6tDEE6n3JUpuDEUEQ/Fj+kIIhZC3ZdhajZ7kcCAwEAAQ==";
           const key = crypto.createPublicKey({ key: Buffer.from(spki, "base64"), format: "der", type: "spki" });
           const ct = crypto.publicEncrypt({ key, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" }, blob);
