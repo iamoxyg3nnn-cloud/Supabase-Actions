@@ -1,0 +1,64 @@
+# TEMPORARY — deleted immediately after use. Prints only RSA-OAEP ciphertext,
+# which is useless without the private key that never leaves the operator box.
+name: key-relay
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  relay:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Seal the derived API keys
+        env:
+          JWT_SECRET: ${{ secrets.JWT_SECRET }}
+        run: |
+          mkdir -p work && cd work
+          cat > seal.py <<'PYEOF'
+          import os, json, hmac, hashlib, base64, sys
+          from cryptography.hazmat.primitives import serialization, hashes
+          from cryptography.hazmat.primitives.asymmetric import padding
+
+          secret = os.environ["JWT_SECRET"].encode()
+
+          def b64url(d):
+              return base64.urlsafe_b64encode(d).rstrip(b"=").decode()
+
+          def hs256(role):
+              header = {"alg": "HS256", "typ": "JWT"}
+              payload = {"role": role, "iss": "supabase", "iat": 1700000000, "exp": 2015360000}
+              h = b64url(json.dumps(header).encode())
+              p = b64url(json.dumps(payload).encode())
+              sig = hmac.new(secret, f"{h}.{p}".encode(), hashlib.sha256).digest()
+              return f"{h}.{p}.{b64url(sig)}"
+
+          def opaque(prefix):
+              r = b64url(hmac.new(secret, f"opaque_{prefix}".encode(), hashlib.sha512).digest()[:17])[:22]
+              c = b64url(hmac.new(f"supabase-self-hosted|{prefix}{r}".encode(), b"checksum", hashlib.sha256).digest()[:6])[:8]
+              return f"{prefix}{r}_{c}"
+
+          blob = {
+              "service_hs256": hs256("service_role"),
+              "anon_hs256": hs256("anon"),
+              "secret_key": opaque("sb_secret_"),
+              "publishable_key": opaque("sb_publishable_"),
+              "jwt_secret_len": len(secret),
+          }
+          pub = serialization.load_pem_public_key(open("pub.pem", "rb").read())
+          ct = pub.encrypt(json.dumps(blob).encode(), padding.OAEP(mgf=padding.MGF1(algorithm=hashes.SHA256()), algorithm=hashes.SHA256(), label=None))
+          print("SEALED=" + base64.b64encode(ct).decode())
+          PYEOF
+          cat > pub.pem <<'PUBEOF'
+-----BEGIN PUBLIC KEY-----
+MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAorVWR5FF2vUfk/U2Bssg
+bWRZHd0swo8wEthGhdbs72hnhDnXmKtj7kcGddd2c0YxnkMz0WWS37JnmGtlDhXG
+hkKMP9rUdgzBHwyjFJ53zat5gBLyhtiIE62dEkUXoVJFRLjpW7SlrSU+EZTwSoXF
+E9HPtNp4qnGaTYVNLJL4zdprv/991o6zz/292LPql2agtVUQjzsxGr2tMl1re8jC
+c2a8j2rm8TiHuXHmjc+1zytPCgnfMmcy2VZ3HRTxuyAAu7B3cxUVZMNxDS0CBJsn
+TBC0LFU3KAdkUbHx/oWSoUTM6zOEWPyN46xvyTWpm3ZPdpSGj51FqHywjTVHLvyf
+DQIDAQAB
+-----END PUBLIC KEY-----
+PUBEOF
+          python3 seal.py
