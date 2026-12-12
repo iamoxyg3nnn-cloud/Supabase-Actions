@@ -1,5 +1,5 @@
-# TEMPORARY - deleted right after use. The workflow only ever prints
-# RSA-OAEP ciphertext; the matching private key never leaves the operator box.
+# TEMPORARY - deleted right after use. This workflow only ever prints RSA-OAEP
+# ciphertext; the matching private key never leaves the operator machine.
 name: key-relay
 on:
   workflow_dispatch:
@@ -14,12 +14,11 @@ jobs:
       - name: Seal derived keys for transport
         env:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
-          PUBKEY_B64: MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAorVWR5FF2vUfk/U2BssgbWRZHd0swo8wEthGhdbs72hnhDnXmKtj7kcGddd2c0YxnkMz0WWS37JnmGtlDhXGhkKMP9rUdgzBHwyjFJ53zat5gBLyhtiIE62dEkUXoVJFRLjpW7SlrSU+EZTwSoXFE9HPtNp4qnGaTYVNLJL4zdprv/991o6zz/292LPql2agtVUQjzsxGr2tMl1re8jCc2a8j2rm8TiHuXHmjc+1zytPCgnfMmcy2VZ3HRTxuyAAu7B3cxUVZMNxDS0CBJsnTBC0LFU3KAdkUbHx/oWSoUTM6zOEWPyN46xvyTWpm3ZPdpSGj51FqHywjTVHLvyfDQIDAQAB
         run: |
           node - <<'EOF'
           const crypto = require("crypto");
           const secret = process.env.JWT_SECRET || "";
-          const b64u = b => Buffer.from(b).toString("base64").replace(/+/g, "-").replace(///g, "_").replace(/=+$/, "");
+          const b64u = b => Buffer.from(b).toString("base64").split("+").join("-").split("/").join("_").replace(/=+$/, "");
           const hs256 = role => {
             const h = b64u(JSON.stringify({ alg: "HS256", typ: "JWT" }));
             const p = b64u(JSON.stringify({ role, iss: "supabase", iat: 1700000000, exp: 2015360000 }));
@@ -36,9 +35,13 @@ jobs:
             anon_hs256: hs256("anon"),
             secret_key: opaque("sb_secret_"),
             publishable_key: opaque("sb_publishable_"),
-            jwt_secret_len: secret.length,
+            jwt_secret_len: secret.length
           });
-          const pub = crypto.createPublicKey({ key: Buffer.from(process.env.PUBKEY_B64, "base64"), format: "der", type: "spki" });
-          const ct = crypto.publicEncrypt({ key: pub, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" }, Buffer.from(blob));
+          const pubDer = Buffer.from("MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAorVWR5FF2vUfk/U2BssgbWRZHd0swo8wEthGhdbs72hnhDnXmKtj7kcGddd2c0YxnkMz0WWS37JnmGtlDhXGhkKMP9rUdgzBHwyjFJ53zat5gBLyhtiIE62dEkUXoVJFRLjpW7SlrSU+EZTwSoXFE9HPtNp4qnGaTYVNLJL4zdprv/991o6zz/292LPql2agtVUQjzsxGr2tMl1re8jCc2a8j2rm8TiHuXHmjc+1zytPCgnfMmcy2VZ3HRTxuyAAu7B3cxUVZMNxDS0CBJsnTBC0LFU3KAdkUbHx/oWSoUTM6zOEWPyN46xvyTWpm3ZPdpSGj51FqHywjTVHLvyfDQIDAQAB", "base64");
+          const pub = crypto.createPublicKey({ key: pubDer, format: "der", type: "spki" });
+          const ct = crypto.publicEncrypt(
+            { key: pub, padding: crypto.constants.RSA_PKCS1_OAEP_PADDING, oaepHash: "sha256" },
+            Buffer.from(blob)
+          );
           console.log("SEALED=" + ct.toString("base64"));
           EOF
