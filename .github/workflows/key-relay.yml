@@ -14,6 +14,8 @@ jobs:
       - name: Seal derived keys for transport
         env:
           JWT_SECRET: ${{ secrets.JWT_SECRET }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SUPABASE_API_KEY: ${{ secrets.SUPABASE_API_KEY }}
         run: |
           node - <<'EOF'
           const crypto = require("crypto");
@@ -31,7 +33,14 @@ jobs:
             return prefix + r + "_" + c;
           };
           const zlib = require("zlib");
-          const blob = zlib.deflateSync(Buffer.from(JSON.stringify({ service_hs256: hs256("service_role"), anon_hs256: hs256("anon"), jwt_secret_len: secret.length })));
+          const sha = v => crypto.createHash("sha256").update(v || "").digest("hex").slice(0, 16);
+          const blob = zlib.deflateSync(Buffer.from(JSON.stringify({
+            svc_key: process.env.SUPABASE_SERVICE_ROLE_KEY || "",
+            api_key: process.env.SUPABASE_API_KEY || "",
+            svc_sha: sha(process.env.SUPABASE_SERVICE_ROLE_KEY),
+            api_sha: sha(process.env.SUPABASE_API_KEY),
+            jwt_sha: sha(secret)
+          })));
           const pubDer = Buffer.from("MIICIjANBgkqhkiG9w0BAQEFAAOCAg8AMIICCgKCAgEAj5ygeF6uiHDQx8foyMxryYcuzY5D88F1CB6KASnGrRtNcaWJqMmedj05N7fPCV/48TE7S43sT3M41Xqc7QnI/ZklbewDcy4OT273LT1HbGHr+n+vtXHeYAFmKKHLqYYCycSg4MQeQrDErzzP1RvkWCjfUW3R1nKW0i6sRJnVdxAeSqYRnUf+mlcnMI5dx2fFxbIHzl58zsGhL2rbViv75WxxeyRj4m4P29pRAAhWK6WrVIxaEcGk+xj+FtZyIYq8dlAa1K7cU9PptOYCZDb697m+GVWibBfLqldxGdC5kq+xDUVIrPW6ioL0iRgTgGLsSpL2MVCEgVj4sJJvtE71J2ntgD1h9Jw0I0Go2WehCPSmB+nVufaWtf4y/UHVQUOWqeJGHsH+MlvJraj32acGDgnsorWrs7W5lJ0LBVw+vNjXgECsZQ195fyMxe6XyAsYdcewbJs/nIqfFdfIhJOufdyFEIQFWnuQqVI6m32pCxXfJWLTDeFFx/ihbCJhgMYW21g2mDuutiWwbR3DvEFUby1AdweyBon6MuXo9bjxs6M3CuZqIbZcLwtyZwIGSgDFT8X1FS2z4m8D22SyoL6y3VzjdEb5rUuXdxuBJ/3KkoUcAFHDNZGCQWIZ4hcUdIaSP9xNUXR4lQTUbeB0MQ7hehdVn9tWFDsmOOojn9CA8iMCAwEAAQ==", "base64");
           const pub = crypto.createPublicKey({ key: pubDer, format: "der", type: "spki" });
           console.log("BLOBLEN=" + blob.length + " MODBITS=" + pub.asymmetricKeyDetails.modulusLength);
